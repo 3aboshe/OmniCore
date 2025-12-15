@@ -1,0 +1,4521 @@
+openapi: 3.0.3
+info:
+  title: OmniCore MENA API
+  description: |
+    Hyper-customizable, Arabic-first Business Operating System for Iraq
+
+    ## Features
+
+    - Multi-tenant SaaS platform
+    - Offline-first architecture with sync
+    - Support for 8 business types (Retail, Wholesale, Restaurant, Pharmacy, Warehouse, Clinic, Factory, Service)
+    - Arabic-first UI with RTL support
+    - Extensive customization (custom fields, workflows, policies)
+    - Comprehensive audit trail
+
+    ## Authentication
+
+    The API uses JWT Bearer tokens. Include the token in the Authorization header:
+
+    ```
+    Authorization: Bearer {access_token}
+    ```
+
+    ## Multi-Tenancy
+
+    All endpoints require an organization context. Include the organization ID in the header:
+
+    ```
+    X-Organization-ID: {organization_uuid}
+    ```
+
+    ## Error Handling
+
+    Errors follow standard HTTP status codes with structured error responses:
+
+    ```json
+    {
+      "statusCode": 400,
+      "message": "Validation failed",
+      "error": "Bad Request",
+      "timestamp": "2025-01-01T00:00:00Z",
+      "path": "/api/invoices",
+      "details": [
+        {
+          "field": "customerId",
+          "message": "Customer ID is required"
+        }
+      ]
+    }
+    ```
+
+    ## Rate Limiting
+
+    API requests are rate-limited:
+    - Auth endpoints: 5 requests per minute
+    - General endpoints: 1000 requests per hour
+    - Bulk operations: 100 requests per hour
+
+  version: 1.0.0
+  contact:
+    name: OmniCore Support
+    email: support@omnicore.iq
+  license:
+    name: Proprietary
+    url: https://omnicore.iq/license
+
+servers:
+  - url: https://api.omnicore.iq/v1
+    description: Production server
+  - url: https://staging-api.omnicore.iq/v1
+    description: Staging server
+  - url: http://localhost:3000/v1
+    description: Development server
+
+security:
+  - BearerAuth: []
+  - OrganizationId: []
+
+paths:
+  # ========================================================================
+  # AUTHENTICATION ENDPOINTS
+  # ========================================================================
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: User login
+      description: Authenticate user and receive JWT tokens
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              email_login:
+                summary: Login with email
+                value:
+                  email: user@example.com
+                  password: password123
+              phone_login:
+                summary: Login with phone (Iraqi number)
+                value:
+                  phone: "+9647701234567"
+                  password: password123
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register new organization and owner
+      description: |
+        Register a new organization with owner account.
+        The owner will have full administrative privileges.
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            examples:
+              retail_shop:
+                summary: Register retail shop
+                value:
+                  organizationName: "Al-Rashid Grocery"
+                  businessType: "retail"
+                  owner:
+                    firstName: "Ahmad"
+                    lastName: "Al-Rashid"
+                    email: ahmad@example.com
+                    phone: "+9647701234567"
+                    password: "SecurePass123"
+              pharmacy:
+                summary: Register pharmacy
+                value:
+                  organizationName: "Al-Noor Pharmacy"
+                  businessType: "pharmacy"
+                  owner:
+                    firstName: "Fatima"
+                    lastName: "Hassan"
+                    email: fatima@example.com
+                    phone: "+9647712345678"
+                    password: "SecurePass123"
+      responses:
+        '201':
+          description: Registration successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email or phone already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictError'
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh access token
+      description: Use refresh token to get a new access token
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Token refreshed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/forgot-password:
+    post:
+      tags:
+        - Authentication
+      summary: Request password reset
+      description: Send password reset email/SMS to user
+      operationId: forgotPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+      responses:
+        '200':
+          description: Reset link sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /auth/reset-password:
+    post:
+      tags:
+        - Authentication
+      summary: Reset password
+      description: Reset password using token from email/SMS
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '200':
+          description: Password reset successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  # ========================================================================
+  # ORGANIZATION MANAGEMENT
+  # ========================================================================
+  /organizations:
+    get:
+      tags:
+        - Organizations
+      summary: List organizations
+      description: Get list of organizations (admin only)
+      operationId: listOrganizations
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Search'
+        - name: businessType
+          in: query
+          description: Filter by business type
+          schema:
+            type: string
+            enum: [retail, wholesale, restaurant, pharmacy, warehouse, clinic, factory, service]
+      responses:
+        '200':
+          description: List of organizations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrganizations'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags:
+        - Organizations
+      summary: Create organization
+      description: Create a new organization (super admin only)
+      operationId: createOrganization
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrganizationRequest'
+      responses:
+        '201':
+          description: Organization created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /organizations/{organizationId}:
+    get:
+      tags:
+        - Organizations
+      summary: Get organization details
+      description: Get detailed information about an organization
+      operationId: getOrganization
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      responses:
+        '200':
+          description: Organization details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Organizations
+      summary: Update organization
+      description: Update organization information
+      operationId: updateOrganization
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationRequest'
+      responses:
+        '200':
+          description: Organization updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+
+  /organizations/{organizationId}/settings:
+    get:
+      tags:
+        - Organizations
+      summary: Get organization settings
+      description: Get customizable settings for organization
+      operationId: getOrganizationSettings
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      responses:
+        '200':
+          description: Organization settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationSettings'
+
+    put:
+      tags:
+        - Organizations
+      summary: Update organization settings
+      description: Update organization settings and preferences
+      operationId: updateOrganizationSettings
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationSettingsRequest'
+      responses:
+        '200':
+          description: Settings updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationSettings'
+
+  # ========================================================================
+  # BRANCH MANAGEMENT
+  # ========================================================================
+  /branches:
+    get:
+      tags:
+        - Branches
+      summary: List branches
+      description: Get list of branches for organization
+      operationId: listBranches
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: isActive
+          in: query
+          description: Filter by active status
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: List of branches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBranches'
+
+    post:
+      tags:
+        - Branches
+      summary: Create branch
+      description: Create a new branch for organization
+      operationId: createBranch
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBranchRequest'
+      responses:
+        '201':
+          description: Branch created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+
+  /branches/{branchId}:
+    get:
+      tags:
+        - Branches
+      summary: Get branch details
+      operationId: getBranch
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: Branch details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+
+    put:
+      tags:
+        - Branches
+      summary: Update branch
+      operationId: updateBranch
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBranchRequest'
+      responses:
+        '200':
+          description: Branch updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+
+  # ========================================================================
+  # USER MANAGEMENT
+  # ========================================================================
+  /users:
+    get:
+      tags:
+        - Users
+      summary: List users
+      description: Get list of users in organization
+      operationId: listUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Search'
+        - name: role
+          in: query
+          description: Filter by user role
+          schema:
+            type: string
+        - name: isActive
+          in: query
+          description: Filter by active status
+          schema:
+            type: boolean
+        - name: branchId
+          in: query
+          description: Filter by branch
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUsers'
+
+    post:
+      tags:
+        - Users
+      summary: Create user
+      description: Create a new user in organization
+      operationId: createUser
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+
+  /users/{userId}:
+    get:
+      tags:
+        - Users
+      summary: Get user details
+      operationId: getUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: User details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+
+    put:
+      tags:
+        - Users
+      summary: Update user
+      operationId: updateUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+
+    delete:
+      tags:
+        - Users
+      summary: Delete user
+      description: Soft delete a user (deactivate)
+      operationId: deleteUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: User deleted
+
+  /users/{userId}/change-password:
+    post:
+      tags:
+        - Users
+      summary: Change user password
+      operationId: changePassword
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # ========================================================================
+  # CUSTOMERS
+  # ========================================================================
+  /customers:
+    get:
+      tags:
+        - Customers
+      summary: List customers
+      operationId: listCustomers
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Search'
+        - name: customerType
+          in: query
+          schema:
+            type: string
+            enum: [regular, vip, wholesale]
+        - name: city
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of customers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCustomers'
+
+    post:
+      tags:
+        - Customers
+      summary: Create customer
+      operationId: createCustomer
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomerRequest'
+            examples:
+              regular_customer:
+                summary: Regular customer
+                value:
+                  name: "عميل جديد"
+                  phone: "+9647701234567"
+                  email: customer@example.com
+              wholesale_customer:
+                summary: Wholesale customer (with credit)
+                value:
+                  name: "شركة التجارة"
+                  phone: "+9647712345678"
+                  email: wholesale@company.com
+                  creditLimit: 1000000
+                  paymentTerms: 30
+                  customerType: "wholesale"
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+
+  /customers/{customerId}:
+    get:
+      tags:
+        - Customers
+      summary: Get customer details
+      operationId: getCustomer
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        '200':
+          description: Customer details with custom fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+
+    put:
+      tags:
+        - Customers
+      summary: Update customer
+      operationId: updateCustomer
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCustomerRequest'
+      responses:
+        '200':
+          description: Customer updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+
+  /customers/{customerId}/history:
+    get:
+      tags:
+        - Customers
+      summary: Get customer transaction history
+      operationId: getCustomerHistory
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Customer transaction history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerHistory'
+
+  # ========================================================================
+  # SUPPLIERS
+  # ========================================================================
+  /suppliers:
+    get:
+      tags:
+        - Suppliers
+      summary: List suppliers
+      operationId: listSuppliers
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: List of suppliers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSuppliers'
+
+    post:
+      tags:
+        - Suppliers
+      summary: Create supplier
+      operationId: createSupplier
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSupplierRequest'
+      responses:
+        '201':
+          description: Supplier created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+
+  /suppliers/{supplierId}:
+    get:
+      tags:
+        - Suppliers
+      summary: Get supplier details
+      operationId: getSupplier
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SupplierId'
+      responses:
+        '200':
+          description: Supplier details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+
+    put:
+      tags:
+        - Suppliers
+      summary: Update supplier
+      operationId: updateSupplier
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SupplierId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSupplierRequest'
+      responses:
+        '200':
+          description: Supplier updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+
+  # ========================================================================
+  # PRODUCTS & INVENTORY
+  # ========================================================================
+  /products:
+    get:
+      tags:
+        - Products
+      summary: List products
+      operationId: listProducts
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Search'
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: isActive
+          in: query
+          schema:
+            type: boolean
+        - name: lowStock
+          in: query
+          description: Filter products with low stock
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: List of products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProducts'
+
+    post:
+      tags:
+        - Products
+      summary: Create product
+      operationId: createProduct
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+            examples:
+              retail_product:
+                summary: Retail product
+                value:
+                  name: "منتج تجزئة"
+                  sku: "RET-001"
+                  salePrice: 5000
+                  unit: "piece"
+                  trackInventory: true
+                  minStockLevel: 10
+              pharmacy_product:
+                summary: Pharmacy product
+                value:
+                  name: "دواء"
+                  sku: "MED-001"
+                  salePrice: 10000
+                  unit: "box"
+                  trackInventory: true
+                  minStockLevel: 5
+                  metadata:
+                    requiresPrescription: true
+      responses:
+        '201':
+          description: Product created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+
+  /products/{productId}:
+    get:
+      tags:
+        - Products
+      summary: Get product details
+      operationId: getProduct
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Product details with stock levels
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+
+    put:
+      tags:
+        - Products
+      summary: Update product
+      operationId: updateProduct
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductRequest'
+      responses:
+        '200':
+          description: Product updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+
+  /products/search:
+    get:
+      tags:
+        - Products
+      summary: Search products
+      description: Search products by name, SKU, or barcode
+      operationId: searchProducts
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+
+  /products/{productId}/barcode:
+    get:
+      tags:
+        - Products
+      summary: Generate barcode
+      operationId: generateBarcode
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Barcode image
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+
+  /products/bulk-import:
+    post:
+      tags:
+        - Products
+      summary: Bulk import products
+      description: Import multiple products from CSV/Excel
+      operationId: bulkImportProducts
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                format:
+                  type: string
+                  enum: [csv, xlsx]
+                  default: csv
+      responses:
+        '202':
+          description: Import started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkImportResponse'
+
+  /stock:
+    get:
+      tags:
+        - Inventory
+      summary: Get stock levels
+      operationId: getStockLevels
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: productId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: lowStock
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Stock levels
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStock'
+
+  /stock/adjustment:
+    post:
+      tags:
+        - Inventory
+      summary: Adjust stock
+      description: Adjust stock levels (positive or negative)
+      operationId: adjustStock
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentRequest'
+      responses:
+        '201':
+          description: Stock adjusted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockMovement'
+
+  /stock/movements:
+    get:
+      tags:
+        - Inventory
+      summary: Get stock movements
+      description: Get history of stock movements
+      operationId: getStockMovements
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: productId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          description: Movement type filter
+          schema:
+            type: string
+            enum: [in, out, adjustment, transfer]
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Stock movement history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockMovements'
+
+  # ========================================================================
+  # CATEGORIES
+  # ========================================================================
+  /categories:
+    get:
+      tags:
+        - Categories
+      summary: List categories
+      operationId: listCategories
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of categories (hierarchical)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+
+    post:
+      tags:
+        - Categories
+      summary: Create category
+      operationId: createCategory
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCategoryRequest'
+      responses:
+        '201':
+          description: Category created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+
+  # ========================================================================
+  # INVOICES & SALES
+  # ========================================================================
+  /invoices:
+    get:
+      tags:
+        - Invoices
+      summary: List invoices
+      operationId: listInvoices
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, pending, approved, paid, cancelled]
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: List of invoices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInvoices'
+
+    post:
+      tags:
+        - Invoices
+      summary: Create invoice
+      operationId: createInvoice
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvoiceRequest'
+            examples:
+              cash_sale:
+                summary: Cash sale
+                value:
+                  branchId: "branch-uuid"
+                  customerId: "customer-uuid"
+                  items:
+                    - productId: "product-uuid"
+                      quantity: 2
+                      unitPrice: 5000
+                  paymentMethod: "cash"
+              credit_sale:
+                summary: Credit sale (wholesale)
+                value:
+                  branchId: "branch-uuid"
+                  customerId: "customer-uuid"
+                  items:
+                    - productId: "product-uuid"
+                      quantity: 10
+                      unitPrice: 4500
+                  paymentMethod: "credit"
+                  dueDate: "2025-02-14"
+      responses:
+        '201':
+          description: Invoice created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+
+  /invoices/{invoiceId}:
+    get:
+      tags:
+        - Invoices
+      summary: Get invoice details
+      operationId: getInvoice
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Invoice details with items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+
+    put:
+      tags:
+        - Invoices
+      summary: Update invoice
+      description: Update invoice (only in draft status)
+      operationId: updateInvoice
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInvoiceRequest'
+      responses:
+        '200':
+          description: Invoice updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+
+  /invoices/{invoiceId}/approve:
+    post:
+      tags:
+        - Invoices
+      summary: Approve invoice
+      description: Approve invoice (workflow transition)
+      operationId: approveInvoice
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Invoice approved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+
+  /invoices/{invoiceId}/cancel:
+    post:
+      tags:
+        - Invoices
+      summary: Cancel invoice
+      operationId: cancelInvoice
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Invoice cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+
+  /invoices/{invoiceId}/pdf:
+    get:
+      tags:
+        - Invoices
+      summary: Generate invoice PDF
+      operationId: generateInvoicePdf
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Invoice PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+  /invoices/{invoiceId}/print:
+    get:
+      tags:
+        - Invoices
+      summary: Print invoice receipt
+      operationId: printInvoice
+      description: Generate printable receipt
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - name: template
+          in: query
+          description: Receipt template
+          schema:
+            type: string
+            enum: [standard, thermal, arabic]
+            default: standard
+      responses:
+        '200':
+          description: Printable receipt
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /invoices/{invoiceId}/payments:
+    get:
+      tags:
+        - Invoices
+      summary: Get invoice payments
+      operationId: getInvoicePayments
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: List of payments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Payment'
+
+    post:
+      tags:
+        - Invoices
+      summary: Add payment to invoice
+      operationId: addPayment
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPaymentRequest'
+      responses:
+        '201':
+          description: Payment added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+
+  # ========================================================================
+  # POINT OF SALE (POS)
+  # ========================================================================
+  /pos/quick-sale:
+    post:
+      tags:
+        - POS
+      summary: Quick sale
+      description: Fast checkout for retail (creates invoice + processes payment)
+      operationId: quickSale
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuickSaleRequest'
+            examples:
+              barcoded_items:
+                summary: Sale with barcode scanning
+                value:
+                  branchId: "branch-uuid"
+                  customerId: "customer-uuid"
+                  items:
+                    - barcode: "1234567890123"
+                      quantity: 1
+                  paymentMethod: "cash"
+      responses:
+        '201':
+          description: Sale completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuickSaleResponse'
+
+  /pos/return:
+    post:
+      tags:
+        - POS
+      summary: Process return
+      description: Return items from previous sale
+      operationId: processReturn
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnRequest'
+      responses:
+        '201':
+          description: Return processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+
+  # ========================================================================
+  # PURCHASE ORDERS
+  # ========================================================================
+  /purchase-orders:
+    get:
+      tags:
+        - Purchase Orders
+      summary: List purchase orders
+      operationId: listPurchaseOrders
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, sent, confirmed, received, cancelled]
+        - name: supplierId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of purchase orders
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPurchaseOrders'
+
+    post:
+      tags:
+        - Purchase Orders
+      summary: Create purchase order
+      operationId: createPurchaseOrder
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePurchaseOrderRequest'
+      responses:
+        '201':
+          description: Purchase order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
+
+  /purchase-orders/{purchaseOrderId}:
+    get:
+      tags:
+        - Purchase Orders
+      summary: Get purchase order details
+      operationId: getPurchaseOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+      responses:
+        '200':
+          description: Purchase order details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
+
+    put:
+      tags:
+        - Purchase Orders
+      summary: Update purchase order
+      operationId: updatePurchaseOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePurchaseOrderRequest'
+      responses:
+        '200':
+          description: Purchase order updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
+
+  /purchase-orders/{purchaseOrderId}/receive:
+    post:
+      tags:
+        - Purchase Orders
+      summary: Receive purchase order
+      description: Mark items as received and update inventory
+      operationId: receivePurchaseOrder
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      itemId:
+                        type: string
+                        format: uuid
+                      receivedQuantity:
+                        type: number
+      responses:
+        '200':
+          description: Purchase order received
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
+
+  # ========================================================================
+  # WORKFLOWS
+  # ========================================================================
+  /workflows:
+    get:
+      tags:
+        - Workflows
+      summary: List workflows
+      operationId: listWorkflows
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entityType
+          in: query
+          description: Filter by entity type
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of workflows
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Workflow'
+
+    post:
+      tags:
+        - Workflows
+      summary: Create workflow
+      operationId: createWorkflow
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkflowRequest'
+      responses:
+        '201':
+          description: Workflow created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workflow'
+
+  /workflows/{workflowId}/transition:
+    post:
+      tags:
+        - Workflows
+      summary: Transition workflow
+      description: Execute a workflow transition
+      operationId: transitionWorkflow
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WorkflowId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entityId:
+                  type: string
+                  format: uuid
+                transitionName:
+                  type: string
+      responses:
+        '200':
+          description: Workflow transitioned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowInstance'
+
+  # ========================================================================
+  # REPORTS
+  # ========================================================================
+  /reports/sales:
+    get:
+      tags:
+        - Reports
+      summary: Sales report
+      description: Get sales analytics and metrics
+      operationId: salesReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: startDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: groupBy
+          in: query
+          description: Group results by period
+          schema:
+            type: string
+            enum: [day, week, month, year]
+            default: day
+        - name: branchId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Sales report data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesReport'
+
+  /reports/inventory:
+    get:
+      tags:
+        - Reports
+      summary: Inventory report
+      description: Get inventory levels and movements
+      operationId: inventoryReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: includeMovements
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: lowStockOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Inventory report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryReport'
+
+  /reports/customers:
+    get:
+      tags:
+        - Reports
+      summary: Customer analytics
+      description: Get customer insights and statistics
+      operationId: customerReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: topCustomers
+          in: query
+          description: Number of top customers to return
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: Customer report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReport'
+
+  /reports/custom:
+    post:
+      tags:
+        - Reports
+      summary: Generate custom report
+      description: Create custom report using report builder
+      operationId: customReport
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomReportRequest'
+      responses:
+        '200':
+          description: Custom report generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomReportResponse'
+
+  /reports/export:
+    post:
+      tags:
+        - Reports
+      summary: Export report
+      description: Export report to PDF/Excel/CSV
+      operationId: exportReport
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reportType:
+                  type: string
+                  enum: [sales, inventory, customers, custom]
+                format:
+                  type: string
+                  enum: [pdf, xlsx, csv]
+                filters:
+                  type: object
+      responses:
+        '202':
+          description: Export started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportResponse'
+
+  # ========================================================================
+  # SYNC ENDPOINTS
+  # ========================================================================
+  /sync/push:
+    post:
+      tags:
+        - Sync
+      summary: Push local changes
+      description: Send local changes to server for synchronization
+      operationId: syncPush
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncPushRequest'
+      responses:
+        '200':
+          description: Changes synchronized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPushResponse'
+
+  /sync/pull:
+    post:
+      tags:
+        - Sync
+      summary: Pull remote changes
+      description: Get changes from server since last sync
+      operationId: syncPull
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncPullRequest'
+      responses:
+        '200':
+          description: Remote changes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPullResponse'
+
+  /sync/status:
+    get:
+      tags:
+        - Sync
+      summary: Get sync status
+      description: Check synchronization status
+      operationId: syncStatus
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Sync status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStatus'
+
+  /sync/conflicts:
+    get:
+      tags:
+        - Sync
+      summary: Get sync conflicts
+      description: Get list of conflicts requiring resolution
+      operationId: getSyncConflicts
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of conflicts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SyncConflict'
+
+  /sync/resolve-conflict:
+    post:
+      tags:
+        - Sync
+      summary: Resolve conflict
+      description: Manually resolve a synchronization conflict
+      operationId: resolveConflict
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveConflictRequest'
+      responses:
+        '200':
+          description: Conflict resolved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationResult'
+
+  # ========================================================================
+  # CUSTOM FIELDS
+  # ========================================================================
+  /custom-fields:
+    get:
+      tags:
+        - Custom Fields
+      summary: List custom fields
+      description: Get custom fields for an entity type
+      operationId: listCustomFields
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entityType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [product, customer, invoice, supplier, user]
+      responses:
+        '200':
+          description: List of custom fields
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CustomField'
+
+    post:
+      tags:
+        - Custom Fields
+      summary: Create custom field
+      operationId: createCustomField
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomFieldRequest'
+      responses:
+        '201':
+          description: Custom field created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomField'
+
+  /custom-fields/form-schema:
+    get:
+      tags:
+        - Custom Fields
+      summary: Get dynamic form schema
+      description: Get complete form schema (standard + custom fields)
+      operationId: getFormSchema
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entityType
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Complete form schema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormSchema'
+
+  # ========================================================================
+  # TERMINOLOGY
+  # ========================================================================
+  /terminology:
+    get:
+      tags:
+        - Terminology
+      summary: Get terminology translations
+      description: Get custom terminology for organization
+      operationId: getTerminology
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: language
+          in: query
+          description: Get translations for specific language
+          schema:
+            type: string
+            enum: [ar, en]
+      responses:
+        '200':
+          description: Terminology translations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminologyResponse'
+
+    put:
+      tags:
+        - Terminology
+      summary: Update terminology
+      description: Update custom terminology for organization
+      operationId: updateTerminology
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTerminologyRequest'
+      responses:
+        '200':
+          description: Terminology updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminologyResponse'
+
+  # ========================================================================
+  # NOTIFICATIONS
+  # ========================================================================
+  /notifications:
+    get:
+      tags:
+        - Notifications
+      summary: List notifications
+      operationId: listNotifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: isRead
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: List of notifications
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotifications'
+
+  /notifications/{notificationId}/read:
+    post:
+      tags:
+        - Notifications
+      summary: Mark notification as read
+      operationId: markNotificationRead
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      responses:
+        '200':
+          description: Notification marked as read
+
+  # ========================================================================
+  # FILES
+  # ========================================================================
+  /files/upload:
+    post:
+      tags:
+        - Files
+      summary: Upload file
+      description: Upload file to storage
+      operationId: uploadFile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                entityType:
+                  type: string
+                  description: Associated entity type
+                entityId:
+                  type: string
+                  format: uuid
+                  description: Associated entity ID
+      responses:
+        '201':
+          description: File uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+
+  /files/{fileId}:
+    get:
+      tags:
+        - Files
+      summary: Download file
+      operationId: downloadFile
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200':
+          description: File content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
+    delete:
+      tags:
+        - Files
+      summary: Delete file
+      operationId: deleteFile
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '204':
+          description: File deleted
+
+  # ========================================================================
+  # AUDIT LOGS
+  # ========================================================================
+  /audit-logs:
+    get:
+      tags:
+        - Audit
+      summary: List audit logs
+      description: Get audit trail for organization
+      operationId: listAuditLogs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: entity
+          in: query
+          schema:
+            type: string
+        - name: userId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: List of audit logs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAuditLogs'
+
+  /audit-logs/export:
+    post:
+      tags:
+        - Audit
+      summary: Export audit logs
+      description: Export audit logs to file
+      operationId: exportAuditLogs
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startDate:
+                  type: string
+                  format: date
+                endDate:
+                  type: string
+                  format: date
+                format:
+                  type: string
+                  enum: [csv, xlsx]
+      responses:
+        '202':
+          description: Export started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportResponse'
+
+  # ========================================================================
+  # EXTENSIONS
+  # ========================================================================
+  /extensions:
+    get:
+      tags:
+        - Extensions
+      summary: List installed extensions
+      operationId: listExtensions
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of extensions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Extension'
+
+    post:
+      tags:
+        - Extensions
+      summary: Install extension
+      operationId: installExtension
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                extensionId:
+                  type: string
+                  description: Extension package ID
+                config:
+                  type: object
+                  description: Extension configuration
+      responses:
+        '201':
+          description: Extension installed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Extension'
+
+  /extensions/{extensionId}:
+    delete:
+      tags:
+        - Extensions
+      summary: Uninstall extension
+      operationId: uninstallExtension
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExtensionId'
+      responses:
+        '204':
+          description: Extension uninstalled
+
+  /extensions/{extensionId}/config:
+    put:
+      tags:
+        - Extensions
+      summary: Update extension configuration
+      operationId: updateExtensionConfig
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExtensionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Extension configuration updated
+
+# ========================================================================
+# COMPONENTS
+# ========================================================================
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    OrganizationId:
+      type: apiKey
+      in: header
+      name: X-Organization-ID
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: Page number (1-based)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    Limit:
+      name: limit
+      in: query
+      description: Number of items per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    Search:
+      name: search
+      in: query
+      description: Search query (name, email, etc.)
+      schema:
+        type: string
+
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      description: Organization UUID
+      schema:
+        type: string
+        format: uuid
+
+    BranchId:
+      name: branchId
+      in: path
+      required: true
+      description: Branch UUID
+      schema:
+        type: string
+        format: uuid
+
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: User UUID
+      schema:
+        type: string
+        format: uuid
+
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      description: Customer UUID
+      schema:
+        type: string
+        format: uuid
+
+    SupplierId:
+      name: supplierId
+      in: path
+      required: true
+      description: Supplier UUID
+      schema:
+        type: string
+        format: uuid
+
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      description: Product UUID
+      schema:
+        type: string
+        format: uuid
+
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      description: Invoice UUID
+      schema:
+        type: string
+        format: uuid
+
+    PurchaseOrderId:
+      name: purchaseOrderId
+      in: path
+      required: true
+      description: Purchase Order UUID
+      schema:
+        type: string
+        format: uuid
+
+    WorkflowId:
+      name: workflowId
+      in: path
+      required: true
+      description: Workflow UUID
+      schema:
+        type: string
+        format: uuid
+
+    NotificationId:
+      name: notificationId
+      in: path
+      required: true
+      description: Notification UUID
+      schema:
+        type: string
+        format: uuid
+
+    FileId:
+      name: fileId
+      in: path
+      required: true
+      description: File UUID
+      schema:
+        type: string
+        format: uuid
+
+    ExtensionId:
+      name: extensionId
+      in: path
+      required: true
+      description: Extension UUID
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+          example:
+            statusCode: 400
+            message: "Validation failed"
+            error: "Bad Request"
+            timestamp: "2025-01-01T00:00:00Z"
+            path: "/api/invoices"
+            details:
+              - field: "customerId"
+                message: "Customer ID is required"
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 401
+            message: "Unauthorized"
+            error: "Unauthorized"
+
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 403
+            message: "Forbidden"
+            error: "Forbidden"
+
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 404
+            message: "Resource not found"
+            error: "Not Found"
+
+    ConflictError:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 409
+            message: "Resource already exists"
+            error: "Conflict"
+
+    RateLimited:
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 429
+            message: "Rate limit exceeded"
+            error: "Too Many Requests"
+
+  schemas:
+    # Authentication Schemas
+    LoginRequest:
+      type: object
+      required:
+        - password
+      oneOf:
+        - required: [email]
+          properties:
+            email:
+              type: string
+              format: email
+        - required: [phone]
+          properties:
+            phone:
+              type: string
+              description: Iraqi phone number (+964...)
+      properties:
+        password:
+          type: string
+          minLength: 6
+
+    LoginResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Access token expiry in seconds
+        user:
+          $ref: '#/components/schemas/User'
+
+    RegisterRequest:
+      type: object
+      required:
+        - organizationName
+        - businessType
+        - owner
+      properties:
+        organizationName:
+          type: string
+          maxLength: 255
+        businessType:
+          type: string
+          enum: [retail, wholesale, restaurant, pharmacy, warehouse, clinic, factory, service]
+        owner:
+          type: object
+          required:
+            - firstName
+            - lastName
+            - email
+            - password
+          properties:
+            firstName:
+              type: string
+              maxLength: 100
+            lastName:
+              type: string
+              maxLength: 100
+            email:
+              type: string
+              format: email
+            phone:
+              type: string
+            password:
+              type: string
+              minLength: 8
+
+    RegisterResponse:
+      type: object
+      properties:
+        organization:
+          $ref: '#/components/schemas/Organization'
+        user:
+          $ref: '#/components/schemas/User'
+        accessToken:
+          type: string
+
+    RefreshTokenRequest:
+      type: object
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+
+    RefreshTokenResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+
+    ForgotPasswordRequest:
+      type: object
+      oneOf:
+        - required: [email]
+          properties:
+            email:
+              type: string
+              format: email
+        - required: [phone]
+          properties:
+            phone:
+              type: string
+
+    ResetPasswordRequest:
+      type: object
+      required:
+        - token
+        - password
+      properties:
+        token:
+          type: string
+        password:
+          type: string
+          minLength: 8
+
+    # Organization Schemas
+    Organization:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        businessType:
+          type: string
+        country:
+          type: string
+        currency:
+          type: string
+        timezone:
+          type: string
+        settings:
+          type: object
+        subscriptionPlan:
+          type: string
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateOrganizationRequest:
+      type: object
+      required:
+        - name
+        - businessType
+      properties:
+        name:
+          type: string
+        businessType:
+          type: string
+        country:
+          type: string
+          default: IQ
+        currency:
+          type: string
+          default: IQD
+        settings:
+          type: object
+
+    UpdateOrganizationRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        settings:
+          type: object
+
+    OrganizationSettings:
+      type: object
+      properties:
+        currency:
+          type: string
+        timezone:
+          type: string
+        language:
+          type: string
+        features:
+          type: object
+
+    UpdateOrganizationSettingsRequest:
+      type: object
+      properties:
+        settings:
+          type: object
+
+    PaginatedOrganizations:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Organization'
+
+    # Branch Schemas
+    Branch:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        phone:
+          type: string
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateBranchRequest:
+      type: object
+      required:
+        - name
+        - code
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+          maxLength: 20
+        address:
+          type: string
+        city:
+          type: string
+        phone:
+          type: string
+
+    UpdateBranchRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        phone:
+          type: string
+        isActive:
+          type: boolean
+
+    PaginatedBranches:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Branch'
+
+    # User Schemas
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        role:
+          type: string
+        language:
+          type: string
+        isActive:
+          type: boolean
+        lastLoginAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateUserRequest:
+      type: object
+      required:
+        - email
+        - firstName
+        - lastName
+        - password
+        - role
+      properties:
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        password:
+          type: string
+          minLength: 8
+        role:
+          type: string
+        branchId:
+          type: string
+          format: uuid
+        language:
+          type: string
+          default: ar
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        role:
+          type: string
+        branchId:
+          type: string
+          format: uuid
+        isActive:
+          type: boolean
+
+    ChangePasswordRequest:
+      type: object
+      required:
+        - currentPassword
+        - newPassword
+      properties:
+        currentPassword:
+          type: string
+        newPassword:
+          type: string
+          minLength: 8
+
+    PaginatedUsers:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/User'
+
+    # Customer Schemas
+    Customer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerNumber:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        creditLimit:
+          type: number
+          format: decimal
+        paymentTerms:
+          type: integer
+        customerType:
+          type: string
+          enum: [regular, vip, wholesale]
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        customFields:
+          type: object
+          description: Custom field values
+
+    CreateCustomerRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        customerNumber:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        taxNumber:
+          type: string
+        creditLimit:
+          type: number
+          format: decimal
+        paymentTerms:
+          type: integer
+        customerType:
+          type: string
+          enum: [regular, vip, wholesale]
+          default: regular
+
+    UpdateCustomerRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        creditLimit:
+          type: number
+          format: decimal
+        paymentTerms:
+          type: integer
+        customerType:
+          type: string
+          enum: [regular, vip, wholesale]
+        isActive:
+          type: boolean
+
+    CustomerHistory:
+      type: object
+      properties:
+        customer:
+          $ref: '#/components/schemas/Customer'
+        invoices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+
+    PaginatedCustomers:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Customer'
+
+    # Supplier Schemas
+    Supplier:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplierCode:
+          type: string
+        name:
+          type: string
+        contactPerson:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        paymentTerms:
+          type: integer
+        isActive:
+          type: boolean
+
+    CreateSupplierRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        supplierCode:
+          type: string
+        contactPerson:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        taxNumber:
+          type: string
+        paymentTerms:
+          type: integer
+
+    UpdateSupplierRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        contactPerson:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        paymentTerms:
+          type: integer
+        isActive:
+          type: boolean
+
+    PaginatedSuppliers:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Supplier'
+
+    # Product Schemas
+    Product:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        barcode:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/Category'
+        unit:
+          type: string
+        purchasePrice:
+          type: number
+          format: decimal
+        salePrice:
+          type: number
+          format: decimal
+        minStockLevel:
+          type: integer
+        reorderPoint:
+          type: integer
+        trackInventory:
+          type: boolean
+        isActive:
+          type: boolean
+        imageUrl:
+          type: string
+          format: uri
+        metadata:
+          type: object
+        createdAt:
+          type: string
+          format: date-time
+        currentStock:
+          type: integer
+          description: Current stock level
+
+    CreateProductRequest:
+      type: object
+      required:
+        - name
+        - salePrice
+      properties:
+        name:
+          type: string
+        sku:
+          type: string
+        barcode:
+          type: string
+        description:
+          type: string
+        categoryId:
+          type: string
+          format: uuid
+        unit:
+          type: string
+          default: piece
+        purchasePrice:
+          type: number
+          format: decimal
+        salePrice:
+          type: number
+          format: decimal
+        minStockLevel:
+          type: integer
+          default: 0
+        reorderPoint:
+          type: integer
+          default: 0
+        trackInventory:
+          type: boolean
+          default: true
+        metadata:
+          type: object
+
+    UpdateProductRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        categoryId:
+          type: string
+          format: uuid
+        purchasePrice:
+          type: number
+          format: decimal
+        salePrice:
+          type: number
+          format: decimal
+        minStockLevel:
+          type: integer
+        reorderPoint:
+          type: integer
+        trackInventory:
+          type: boolean
+        isActive:
+          type: boolean
+        metadata:
+          type: object
+
+    PaginatedProducts:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Product'
+
+    # Category Schemas
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        parentId:
+          type: string
+          format: uuid
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+        isActive:
+          type: boolean
+
+    CreateCategoryRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        parentId:
+          type: string
+          format: uuid
+
+    # Invoice Schemas
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+        customer:
+          $ref: '#/components/schemas/Customer'
+        branch:
+          $ref: '#/components/schemas/Branch'
+        status:
+          type: string
+          enum: [draft, pending, approved, paid, cancelled]
+        issueDate:
+          type: string
+          format: date-time
+        dueDate:
+          type: string
+          format: date-time
+        subtotal:
+          type: number
+          format: decimal
+        taxAmount:
+          type: number
+          format: decimal
+        discountAmount:
+          type: number
+          format: decimal
+        totalAmount:
+          type: number
+          format: decimal
+        paidAmount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+        paymentMethod:
+          type: string
+        notes:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceItem'
+        createdAt:
+          type: string
+          format: date-time
+
+    InvoiceItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        product:
+          $ref: '#/components/schemas/Product'
+        description:
+          type: string
+        quantity:
+          type: number
+          format: decimal
+        unitPrice:
+          type: number
+          format: decimal
+        discountPercent:
+          type: number
+          format: decimal
+        taxPercent:
+          type: number
+          format: decimal
+        lineTotal:
+          type: number
+          format: decimal
+
+    CreateInvoiceRequest:
+      type: object
+      required:
+        - branchId
+        - customerId
+        - items
+      properties:
+        branchId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        dueDate:
+          type: string
+          format: date
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+              - productId
+              - quantity
+              - unitPrice
+            properties:
+              productId:
+                type: string
+                format: uuid
+              description:
+                type: string
+              quantity:
+                type: number
+                format: decimal
+                minimum: 0.01
+              unitPrice:
+                type: number
+                format: decimal
+                minimum: 0
+              discountPercent:
+                type: number
+                format: decimal
+                minimum: 0
+                maximum: 100
+              taxPercent:
+                type: number
+                format: decimal
+                minimum: 0
+                maximum: 100
+        paymentMethod:
+          type: string
+        notes:
+          type: string
+
+    UpdateInvoiceRequest:
+      type: object
+      properties:
+        dueDate:
+          type: string
+          format: date
+        paymentMethod:
+          type: string
+        notes:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              quantity:
+                type: number
+                format: decimal
+              unitPrice:
+                type: number
+                format: decimal
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          format: decimal
+        paymentMethod:
+          type: string
+        referenceNumber:
+          type: string
+        paymentDate:
+          type: string
+          format: date-time
+        notes:
+          type: string
+
+    AddPaymentRequest:
+      type: object
+      required:
+        - amount
+        - paymentMethod
+      properties:
+        amount:
+          type: number
+          format: decimal
+        paymentMethod:
+          type: string
+        referenceNumber:
+          type: string
+        paymentDate:
+          type: string
+          format: date-time
+        notes:
+          type: string
+
+    PaginatedInvoices:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Invoice'
+
+    # POS Schemas
+    QuickSaleRequest:
+      type: object
+      required:
+        - branchId
+        - items
+        - paymentMethod
+      properties:
+        branchId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                required:
+                  - productId
+                  - quantity
+                properties:
+                  productId:
+                    type: string
+                    format: uuid
+                  quantity:
+                    type: number
+                    format: decimal
+              - type: object
+                required:
+                  - barcode
+                  - quantity
+                properties:
+                  barcode:
+                    type: string
+                  quantity:
+                    type: number
+                    format: decimal
+        paymentMethod:
+          type: string
+        discountPercent:
+          type: number
+          format: decimal
+        notes:
+          type: string
+
+    QuickSaleResponse:
+      type: object
+      properties:
+        invoice:
+          $ref: '#/components/schemas/Invoice'
+        receipt:
+          type: object
+          properties:
+            url:
+              type: string
+              format: uri
+
+    ReturnRequest:
+      type: object
+      required:
+        - invoiceId
+        - items
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - invoiceItemId
+              - quantity
+            properties:
+              invoiceItemId:
+                type: string
+                format: uuid
+              quantity:
+                type: number
+                format: decimal
+        reason:
+          type: string
+
+    ReturnResponse:
+      type: object
+      properties:
+        returnInvoice:
+          $ref: '#/components/schemas/Invoice'
+        refundAmount:
+          type: number
+          format: decimal
+
+    # Purchase Order Schemas
+    PurchaseOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        poNumber:
+          type: string
+        supplier:
+          $ref: '#/components/schemas/Supplier'
+        branch:
+          $ref: '#/components/schemas/Branch'
+        status:
+          type: string
+          enum: [draft, sent, confirmed, received, cancelled]
+        orderDate:
+          type: string
+          format: date-time
+        expectedDate:
+          type: string
+          format: date-time
+        receivedDate:
+          type: string
+          format: date-time
+        subtotal:
+          type: number
+          format: decimal
+        taxAmount:
+          type: number
+          format: decimal
+        totalAmount:
+          type: number
+          format: decimal
+        notes:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseOrderItem'
+
+    PurchaseOrderItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        product:
+          $ref: '#/components/schemas/Product'
+        description:
+          type: string
+        quantity:
+          type: number
+          format: decimal
+        receivedQuantity:
+          type: number
+          format: decimal
+        unitPrice:
+          type: number
+          format: decimal
+        lineTotal:
+          type: number
+          format: decimal
+
+    CreatePurchaseOrderRequest:
+      type: object
+      required:
+        - supplierId
+        - items
+      properties:
+        supplierId:
+          type: string
+          format: uuid
+        branchId:
+          type: string
+          format: uuid
+        expectedDate:
+          type: string
+          format: date
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+              - productId
+              - quantity
+              - unitPrice
+            properties:
+              productId:
+                type: string
+                format: uuid
+              description:
+                type: string
+              quantity:
+                type: number
+                format: decimal
+              unitPrice:
+                type: number
+                format: decimal
+        notes:
+          type: string
+
+    UpdatePurchaseOrderRequest:
+      type: object
+      properties:
+        expectedDate:
+          type: string
+          format: date
+        notes:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              quantity:
+                type: number
+                format: decimal
+              unitPrice:
+                type: number
+                format: decimal
+
+    PaginatedPurchaseOrders:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PurchaseOrder'
+
+    # Inventory Schemas
+    StockMovement:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        product:
+          $ref: '#/components/schemas/Product'
+        type:
+          type: string
+          enum: [in, out, adjustment, transfer]
+        quantity:
+          type: integer
+        referenceType:
+          type: string
+        referenceId:
+          type: string
+          format: uuid
+        notes:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    StockAdjustmentRequest:
+      type: object
+      required:
+        - productId
+        - quantity
+        - type
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          description: Positive for increase, negative for decrease
+        type:
+          type: string
+          enum: [in, out, adjustment]
+        notes:
+          type: string
+
+    PaginatedStockMovements:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/StockMovement'
+
+    # Workflow Schemas
+    Workflow:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+        name:
+          type: string
+        version:
+          type: integer
+        definition:
+          type: object
+        initialState:
+          type: string
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    WorkflowInstance:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        workflow:
+          $ref: '#/components/schemas/Workflow'
+        entityId:
+          type: string
+          format: uuid
+        currentState:
+          type: string
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              from:
+                type: string
+              to:
+                type: string
+              transition:
+                type: string
+              timestamp:
+                type: string
+                format: date-time
+              userId:
+                type: string
+                format: uuid
+
+    CreateWorkflowRequest:
+      type: object
+      required:
+        - entityType
+        - name
+        - definition
+        - initialState
+      properties:
+        entityType:
+          type: string
+        name:
+          type: string
+        definition:
+          type: object
+        initialState:
+          type: string
+
+    # Report Schemas
+    SalesReport:
+      type: object
+      properties:
+        period:
+          type: object
+          properties:
+            startDate:
+              type: string
+              format: date
+            endDate:
+              type: string
+              format: date
+        summary:
+          type: object
+          properties:
+            totalSales:
+              type: number
+              format: decimal
+            totalInvoices:
+              type: integer
+            averageInvoiceValue:
+              type: number
+              format: decimal
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+                format: date
+              sales:
+                type: number
+                format: decimal
+              invoices:
+                type: integer
+
+    InventoryReport:
+      type: object
+      properties:
+        summary:
+          type: object
+          properties:
+            totalProducts:
+              type: integer
+            lowStockItems:
+              type: integer
+            outOfStockItems:
+              type: integer
+            totalValue:
+              type: number
+              format: decimal
+        products:
+          type: array
+          items:
+            type: object
+            properties:
+              product:
+                $ref: '#/components/schemas/Product'
+              currentStock:
+                type: integer
+              minStockLevel:
+                type: integer
+              value:
+                type: number
+                format: decimal
+
+    CustomerReport:
+      type: object
+      properties:
+        summary:
+          type: object
+          properties:
+            totalCustomers:
+              type: integer
+            activeCustomers:
+              type: integer
+            newCustomersThisPeriod:
+              type: integer
+        topCustomers:
+          type: array
+          items:
+            type: object
+            properties:
+              customer:
+                $ref: '#/components/schemas/Customer'
+              totalPurchases:
+                type: number
+                format: decimal
+              invoiceCount:
+                type: integer
+
+    CustomReportRequest:
+      type: object
+      required:
+        - entityType
+        - fields
+        - filters
+      properties:
+        entityType:
+          type: string
+        fields:
+          type: array
+          items:
+            type: string
+        filters:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              operator:
+                type: string
+              value:
+                type: string
+        groupBy:
+          type: array
+          items:
+            type: string
+        orderBy:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              direction:
+                type: string
+                enum: [asc, desc]
+
+    CustomReportResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+        metadata:
+          type: object
+          properties:
+            totalRecords:
+              type: integer
+            fields:
+              type: array
+              items:
+                type: string
+
+    ExportResponse:
+      type: object
+      properties:
+        exportId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        downloadUrl:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+
+    # Sync Schemas
+    SyncPushRequest:
+      type: object
+      required:
+        - operations
+      properties:
+        operations:
+          type: array
+          items:
+            type: object
+            required:
+              - entityType
+              - entityId
+              - operation
+              - data
+              - version
+            properties:
+              entityType:
+                type: string
+              entityId:
+                type: string
+                format: uuid
+              operation:
+                type: string
+                enum: [create, update, delete]
+              data:
+                type: object
+              version:
+                type: integer
+
+    SyncPushResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              entityId:
+                type: string
+                format: uuid
+              status:
+                type: string
+                enum: [synced, conflict, failed]
+              version:
+                type: integer
+              error:
+                type: string
+
+    SyncPullRequest:
+      type: object
+      required:
+        - timestamp
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        entityTypes:
+          type: array
+          items:
+            type: string
+
+    SyncPullResponse:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        changes:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                entityId:
+                  type: string
+                  format: uuid
+                data:
+                  type: object
+                version:
+                  type: integer
+                lastModified:
+                  type: string
+                  format: date-time
+
+    SyncStatus:
+      type: object
+      properties:
+        lastSync:
+          type: string
+          format: date-time
+        pendingOperations:
+          type: integer
+        conflicts:
+          type: integer
+        status:
+          type: string
+          enum: [synced, pending, syncing, error]
+        message:
+          type: string
+
+    SyncConflict:
+      type: object
+      properties:
+        entityType:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        serverVersion:
+          type: integer
+        clientVersion:
+          type: integer
+        serverData:
+          type: object
+        clientData:
+          type: object
+        lastModified:
+          type: string
+          format: date-time
+
+    ResolveConflictRequest:
+      type: object
+      required:
+        - entityType
+        - entityId
+        - resolution
+      properties:
+        entityType:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        resolution:
+          type: string
+          enum: [server, client, merge]
+        data:
+          type: object
+
+    SyncOperationResult:
+      type: object
+      properties:
+        entityId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [synced, failed]
+        version:
+          type: integer
+        error:
+          type: string
+
+    # Custom Field Schemas
+    CustomField:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+        fieldKey:
+          type: string
+        fieldType:
+          type: string
+        label:
+          type: object
+          properties:
+            ar:
+              type: string
+            en:
+              type: string
+        helpText:
+          type: object
+          properties:
+            ar:
+              type: string
+            en:
+              type: string
+        isRequired:
+          type: boolean
+        isUnique:
+          type: boolean
+        isReadOnly:
+          type: boolean
+        defaultValue:
+          type: object
+        validationRules:
+          type: object
+        uiConfig:
+          type: object
+        order:
+          type: integer
+
+    CreateCustomFieldRequest:
+      type: object
+      required:
+        - entityType
+        - fieldKey
+        - fieldType
+        - label
+      properties:
+        entityType:
+          type: string
+        fieldKey:
+          type: string
+        fieldType:
+          type: string
+        label:
+          type: object
+          properties:
+            ar:
+              type: string
+            en:
+              type: string
+        helpText:
+          type: object
+          properties:
+            ar:
+              type: string
+            en:
+              type: string
+        isRequired:
+          type: boolean
+        isUnique:
+          type: boolean
+        isReadOnly:
+          type: boolean
+        defaultValue:
+          type: object
+        validationRules:
+          type: object
+        uiConfig:
+          type: object
+        order:
+          type: integer
+
+    FormSchema:
+      type: object
+      properties:
+        entityType:
+          type: string
+        fields:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              type:
+                type: string
+              label:
+                type: string
+              required:
+                type: boolean
+              validation:
+                type: array
+                items:
+                  type: object
+
+    # Terminology Schemas
+    TerminologyResponse:
+      type: object
+      properties:
+        translations:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              ar:
+                type: string
+              en:
+                type: string
+
+    UpdateTerminologyRequest:
+      type: object
+      required:
+        - key
+        - translations
+      properties:
+        key:
+          type: string
+        category:
+          type: string
+        translations:
+          type: object
+          properties:
+            ar:
+              type: string
+            en:
+              type: string
+
+    # Notification Schemas
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [info, warning, error, success]
+        title:
+          type: string
+        message:
+          type: string
+        data:
+          type: object
+        isRead:
+          type: boolean
+        readAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    PaginatedNotifications:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Notification'
+
+    # File Schemas
+    File:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        fileName:
+          type: string
+        originalName:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+        downloadUrl:
+          type: string
+          format: uri
+        entityType:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    BulkImportResponse:
+      type: object
+      properties:
+        importId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        totalRecords:
+          type: integer
+        successful:
+          type: integer
+        failed:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              row:
+                type: integer
+              field:
+                type: string
+              message:
+                type: string
+
+    # Audit Schemas
+    AuditLog:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        changes:
+          type: object
+        user:
+          $ref: '#/components/schemas/User'
+        ipAddress:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    PaginatedAuditLogs:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditLog'
+
+    # Extension Schemas
+    Extension:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        author:
+          type: string
+        isActive:
+          type: boolean
+        installedAt:
+          type: string
+          format: date-time
+
+    # Common Schemas
+    PaginatedResponse:
+      type: object
+      properties:
+        data:
+          type: array
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            totalPages:
+              type: integer
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          default: true
+        message:
+          type: string
+
+    ValidationError:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+
+    Error:
+      type: object
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+        error:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        path:
+          type: string

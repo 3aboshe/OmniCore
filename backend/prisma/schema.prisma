@@ -1,0 +1,765 @@
+# OmniCore MENA - Prisma Schema
+# Multi-tenant Business Management Platform for Iraq
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["fullTextSearch", "fullTextIndex"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  relationMode = "foreignKeys"
+}
+
+# ============================================================================
+# CORE IDENTITY & ORGANIZATION ENTITIES
+# ============================================================================
+
+model Organization {
+  id                String    @id @default(uuid())
+  name              String
+  businessType      String    // retail, wholesale, restaurant, pharmacy, warehouse, clinic, factory, service
+  industry          String?
+  country           String    @default("IQ")
+  currency          String    @default("IQD")
+  timezone          String    @default("Asia/Baghdad")
+  settings          Json      // Organization-specific settings
+  isActive          Boolean   @default(true)
+  subscriptionPlan  String    @default("basic") // basic, pro, enterprise
+  subscriptionStatus String   @default("active") // active, suspended, cancelled
+  billingEmail      String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relationships
+  branches          Branch[]
+  users             User[]
+  roles             Role[]
+  policies          Policy[]
+  workflows         Workflow[]
+  customFields      CustomField[]
+  customFieldValues CustomFieldValue[]
+  products          Product[]
+  customers         Customer[]
+  suppliers         Supplier[]
+  invoices          Invoice[]
+  purchaseOrders    PurchaseOrder[]
+  auditLogs         AuditLog[]
+  extensions        Extension[]
+  extensionConfigs  ExtensionConfig[]
+  terminology       TerminologyTranslation[]
+
+  @@index([businessType])
+  @@index([subscriptionStatus])
+  @@map("organizations")
+}
+
+model Branch {
+  id              String   @id @default(uuid())
+  organizationId  String
+  name            String
+  code            String   // Short code for branch
+  address         String?
+  city            String?
+  phone           String?
+  email           String?
+  location        Json?    // Coordinates, address details
+  settings        Json?    // Branch-specific settings
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  users           User[]
+  invoices        Invoice[]
+  purchaseOrders  PurchaseOrder[]
+  stockMovements  StockMovement[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("branches")
+}
+
+model User {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String?
+  email           String   @unique
+  phone           String?
+  firstName       String
+  lastName        String
+  passwordHash    String
+  avatarUrl       String?
+  language        String   @default("ar") // ar, en
+  timezone        String   @default("Asia/Baghdad")
+  role            String   // Admin, Manager, Employee, etc.
+  isActive        Boolean  @default(true)
+  lastLoginAt     DateTime?
+  passwordChangedAt DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  sessions        Session[]
+  auditLogs       AuditLog[]
+  createdInvoices Invoice[]    @relation("InvoiceCreator")
+  updatedInvoices Invoice[]    @relation("InvoiceUpdater")
+
+  @@index([organizationId])
+  @@index([branchId])
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  tokenHash    String   @unique
+  refreshTokenHash String @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  // Relationships
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+# ============================================================================
+# ROLE-BASED ACCESS CONTROL
+# ============================================================================
+
+model Role {
+  id              String   @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  permissions     Json     // Array of permission objects
+  isSystem        Boolean  @default(false) // System roles cannot be deleted
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("roles")
+}
+
+model Policy {
+  id              String   @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  resource        String   // invoice, product, customer, etc.
+  action          String   // create, read, update, delete, approve
+  effect          String   // allow, deny
+  priority        Int      @default(0)
+  conditions      Json     // Policy conditions array
+  subjects        Json?    // roles, users, groups
+  resources       Json?    // specific resources or conditions
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([resource, action])
+  @@map("policies")
+}
+
+# ============================================================================
+# CUSTOMIZATION ENGINE
+# ============================================================================
+
+model CustomField {
+  id              String   @id @default(uuid())
+  organizationId  String
+  entityType      String   // product, customer, invoice, etc.
+  fieldKey        String   // unique key for field
+  fieldType       String   // text, number, date, select, etc.
+  label           Json     // { "ar": "الاسم", "en": "Name" }
+  helpText        Json?    // { "ar": "مساعدة", "en": "Help" }
+  isRequired      Boolean  @default(false)
+  isUnique        Boolean  @default(false)
+  isReadOnly      Boolean  @default(false)
+  defaultValue    Json?
+  validationRules Json?    // Validation rules
+  uiConfig        Json?    // UI configuration
+  order           Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  values          CustomFieldValue[]
+
+  @@unique([organizationId, entityType, fieldKey])
+  @@index([organizationId])
+  @@index([entityType])
+  @@map("custom_fields")
+}
+
+model CustomFieldValue {
+  id              String   @id @default(uuid())
+  customFieldId   String
+  entityId        String   // ID of the entity (product, customer, etc.)
+  value           Json     // Store any type of value
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  customField     CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
+
+  @@unique([customFieldId, entityId])
+  @@index([customFieldId])
+  @@map("custom_field_values")
+}
+
+model Workflow {
+  id              String   @id @default(uuid())
+  organizationId  String
+  entityType      String   // invoice, purchase_order, etc.
+  name            String
+  version         Int      @default(1)
+  definition      Json     // Workflow definition (states, transitions)
+  initialState    String
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  instances       WorkflowInstance[]
+
+  @@index([organizationId])
+  @@index([entityType])
+  @@map("workflows")
+}
+
+model WorkflowInstance {
+  id              String   @id @default(uuid())
+  workflowId      String
+  entityId        String   // ID of the entity
+  currentState    String
+  history         Json     // Array of state changes
+  metadata        Json?    // Additional workflow metadata
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  workflow        Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([entityId])
+  @@index([workflowId])
+  @@map("workflow_instances")
+}
+
+# ============================================================================
+# PRODUCT & INVENTORY MANAGEMENT
+# ============================================================================
+
+model Category {
+  id              String   @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  parentId        String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Self-relation for hierarchy
+  parent          Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children        Category[] @relation("CategoryHierarchy")
+
+  @@index([organizationId])
+  @@index([parentId])
+  @@map("categories")
+}
+
+model Product {
+  id              String   @id @default(uuid())
+  organizationId  String
+  sku             String
+  barcode         String?
+  name            String
+  description     String?
+  categoryId      String?
+  unit            String   @default("piece") // piece, kg, liter, etc.
+  purchasePrice   Decimal? @db.Decimal(18, 4)
+  salePrice       Decimal  @db.Decimal(18, 4)
+  minStockLevel   Int      @default(0)
+  reorderPoint    Int      @default(0)
+  trackInventory  Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  imageUrl        String?
+  metadata        Json?    // Product-specific metadata
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category        Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  stockMovements  StockMovement[]
+  invoiceItems    InvoiceItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+  customFieldValues CustomFieldValue[]
+
+  // Search index
+  @@fulltext([name, description])
+  @@unique([organizationId, sku])
+  @@index([organizationId])
+  @@index([categoryId])
+  @@index([barcode])
+  @@map("products")
+}
+
+model StockMovement {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String
+  productId       String
+  type            String   // in, out, adjustment, transfer
+  quantity        Int
+  referenceType   String?  // invoice, purchase_order, adjustment
+  referenceId     String?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product         Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([branchId])
+  @@index([productId])
+  @@index([type])
+  @@map("stock_movements")
+}
+
+# ============================================================================
+# CUSTOMER & SUPPLIER MANAGEMENT
+# ============================================================================
+
+model Customer {
+  id              String   @id @default(uuid())
+  organizationId  String
+  customerNumber  String?
+  name            String
+  email           String?
+  phone           String?
+  address         String?
+  city            String?
+  taxNumber       String?
+  creditLimit     Decimal? @db.Decimal(18, 4)
+  paymentTerms    Int?     // Days
+  customerType    String   @default("regular") // regular, vip, wholesale
+  isActive        Boolean  @default(true)
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoices        Invoice[]
+  customFieldValues CustomFieldValue[]
+
+  @@fulltext([name, email, phone])
+  @@unique([organizationId, customerNumber])
+  @@index([organizationId])
+  @@index([customerType])
+  @@map("customers")
+}
+
+model Supplier {
+  id              String   @id @default(uuid())
+  organizationId  String
+  supplierCode    String?
+  name            String
+  contactPerson   String?
+  email           String?
+  phone           String?
+  address         String?
+  city            String?
+  taxNumber       String?
+  paymentTerms    Int?     // Days
+  isActive        Boolean  @default(true)
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  purchaseOrders  PurchaseOrder[]
+
+  @@fulltext([name, email, phone])
+  @@unique([organizationId, supplierCode])
+  @@index([organizationId])
+  @@map("suppliers")
+}
+
+# ============================================================================
+# SALES & INVOICING
+# ============================================================================
+
+model Invoice {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String
+  invoiceNumber   String
+  customerId      String
+  status          String   @default("draft") // draft, pending, approved, paid, cancelled
+  issueDate       DateTime @default(now())
+  dueDate         DateTime?
+  subtotal        Decimal  @db.Decimal(18, 4)
+  taxAmount       Decimal? @db.Decimal(18, 4)
+  discountAmount  Decimal? @db.Decimal(18, 4)
+  totalAmount     Decimal  @db.Decimal(18, 4)
+  paidAmount      Decimal  @default(0) @db.Decimal(18, 4)
+  currency        String   @default("IQD")
+  exchangeRate    Decimal? @db.Decimal(10, 4)
+  paymentMethod   String?  // cash, card, credit, bank_transfer
+  notes           String?
+  createdById     String
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customer        Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy       User         @relation("InvoiceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy       User?        @relation("InvoiceUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  items           InvoiceItem[]
+  payments        Payment[]
+
+  @@unique([organizationId, invoiceNumber])
+  @@index([organizationId])
+  @@index([branchId])
+  @@index([customerId])
+  @@index([status])
+  @@index([issueDate])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id              String   @id @default(uuid())
+  invoiceId       String
+  productId       String
+  description     String
+  quantity        Decimal  @db.Decimal(18, 4)
+  unitPrice       Decimal  @db.Decimal(18, 4)
+  discountPercent Decimal? @db.Decimal(5, 2)
+  taxPercent      Decimal? @db.Decimal(5, 2)
+  lineTotal       Decimal  @db.Decimal(18, 4)
+  createdAt       DateTime @default(now())
+
+  // Relationships
+  invoice         Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@index([productId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id              String   @id @default(uuid())
+  organizationId  String
+  invoiceId       String
+  amount          Decimal  @db.Decimal(18, 4)
+  paymentMethod   String   // cash, card, bank_transfer, check
+  referenceNumber String?
+  paymentDate     DateTime @default(now())
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice         Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([invoiceId])
+  @@index([paymentDate])
+  @@map("payments")
+}
+
+# ============================================================================
+# PURCHASE ORDERS
+# ============================================================================
+
+model PurchaseOrder {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String
+  poNumber        String
+  supplierId      String
+  status          String   @default("draft") // draft, sent, confirmed, received, cancelled
+  orderDate       DateTime @default(now())
+  expectedDate    DateTime?
+  receivedDate    DateTime?
+  subtotal        Decimal  @db.Decimal(18, 4)
+  taxAmount       Decimal? @db.Decimal(18, 4)
+  totalAmount     Decimal  @db.Decimal(18, 4)
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  supplier        Supplier     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  items           PurchaseOrderItem[]
+
+  @@unique([organizationId, poNumber])
+  @@index([organizationId])
+  @@index([branchId])
+  @@index([supplierId])
+  @@index([status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                String   @id @default(uuid())
+  purchaseOrderId   String
+  productId         String
+  description       String
+  quantity          Decimal  @db.Decimal(18, 4)
+  receivedQuantity  Decimal  @default(0) @db.Decimal(18, 4)
+  unitPrice         Decimal  @db.Decimal(18, 4)
+  lineTotal         Decimal  @db.Decimal(18, 4)
+  createdAt         DateTime @default(now())
+
+  // Relationships
+  purchaseOrder     PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product           Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId])
+  @@index([productId])
+  @@map("purchase_order_items")
+}
+
+# ============================================================================
+# TERMINOLOGY & LOCALIZATION
+# ============================================================================
+
+model TerminologyTranslation {
+  id              String   @id @default(uuid())
+  organizationId  String
+  key             String
+  category        String   // sales, inventory, crm, etc.
+  languageCode    String   // ar, en
+  translation     String
+  context         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key, languageCode])
+  @@index([organizationId])
+  @@index([category])
+  @@map("terminology_translations")
+}
+
+# ============================================================================
+# EXTENSION SYSTEM
+# ============================================================================
+
+model Extension {
+  id              String   @id @default(uuid())
+  organizationId  String?
+  name            String
+  version         String
+  description     String?
+  author          String?
+  manifest        Json     // Extension manifest
+  isActive        Boolean  @default(false)
+  installedAt     DateTime?
+  activatedAt     DateTime?
+
+  // Relationships
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  configs         ExtensionConfig[]
+
+  @@index([organizationId])
+  @@map("extensions")
+}
+
+model ExtensionConfig {
+  id              String   @id @default(uuid())
+  extensionId     String
+  organizationId  String
+  config          Json     // Extension configuration
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  extension       Extension    @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([extensionId, organizationId])
+  @@index([organizationId])
+  @@map("extension_configs")
+}
+
+# ============================================================================
+# AUDIT & LOGGING
+# ============================================================================
+
+model AuditLog {
+  id              String   @id @default(uuid())
+  organizationId  String
+  userId          String?
+  action          String   // create, update, delete, login, logout, etc.
+  entity          String   // invoice, product, customer, etc.
+  entityId        String?
+  changes         Json?    // Before/after values
+  ipAddress       String?
+  userAgent       String?
+  timestamp       DateTime @default(now())
+
+  // Relationships
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([timestamp])
+  @@map("audit_logs")
+}
+
+# ============================================================================
+# SYNC ENGINE
+# ============================================================================
+
+model SyncOperation {
+  id              String   @id @default(uuid())
+  organizationId  String
+  userId          String?
+  entityType      String   // invoice, product, etc.
+  entityId        String
+  operation       String   // create, update, delete
+  data            Json     // Operation data
+  version         Int      // Version for conflict resolution
+  status          String   @default("pending") // pending, synced, failed
+  retryCount      Int      @default(0)
+  lastError       String?
+  createdAt       DateTime @default(now())
+  syncedAt        DateTime?
+
+  @@index([organizationId])
+  @@index([entityType, entityId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("sync_operations")
+}
+
+model SyncMetadata {
+  id              String   @id @default(uuid())
+  organizationId  String
+  entityType      String
+  entityId        String
+  version         Int
+  lastModified    DateTime
+  lastModifiedBy  String?
+
+  @@unique([organizationId, entityType, entityId])
+  @@index([organizationId])
+  @@map("sync_metadata")
+}
+
+# ============================================================================
+# NOTIFICATIONS
+# ============================================================================
+
+model Notification {
+  id              String   @id @default(uuid())
+  organizationId  String
+  userId          String?
+  type            String   // info, warning, error, success
+  title           String
+  message         String
+  data            Json?    // Additional notification data
+  isRead          Boolean  @default(false)
+  readAt          DateTime?
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+# ============================================================================
+# FILE UPLOADS
+# ============================================================================
+
+model FileUpload {
+  id              String   @id @default(uuid())
+  organizationId  String
+  fileName        String
+  originalName    String
+  mimeType        String
+  size            Int
+  storagePath     String   // Path in storage (MinIO/S3)
+  bucket          String   // storage bucket
+  entityType      String?  // Associated entity type
+  entityId        String?  // Associated entity ID
+  uploadedById    String
+  createdAt       DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([entityType, entityId])
+  @@index([uploadedById])
+  @@map("file_uploads")
+}
+
+# ============================================================================
+# ANALYTICS & METRICS (for TimescaleDB)
+# ============================================================================
+
+model SalesMetric {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String?
+  timestamp       DateTime @db.Timestamptz
+  metricType      String   // daily_sales, hourly_sales, etc.
+  value           Decimal  @db.Decimal(18, 4)
+  dimensions      Json?    // Additional dimensions
+
+  @@index([organizationId])
+  @@index([branchId])
+  @@index([timestamp])
+  @@map("sales_metrics")
+}
+
+model InventoryMetric {
+  id              String   @id @default(uuid())
+  organizationId  String
+  branchId        String
+  productId       String
+  timestamp       DateTime @db.Timestamptz
+  stockLevel      Int
+  movements       Int      @default(0) // Net movements in period
+
+  @@index([organizationId])
+  @@index([branchId])
+  @@index([productId])
+  @@index([timestamp])
+  @@map("inventory_metrics")
+}

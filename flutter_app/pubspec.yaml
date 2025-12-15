@@ -1,0 +1,65 @@
+name: omnicore_flutter
+description: OmniCore MENA - Arabic-First Business Operating System
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+  flutter: ">=3.16.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State Management
+  flutter_riverpod: ^2.4.9
+  riverpod_annotation: ^2.3.3
+
+  # Database & Offline Storage
+  drift: ^2.14.2
+  sqlite3_flutter_libs: ^0.5.17
+  path_provider: ^2.1.2
+  path: ^1.8.3
+
+  # Networking
+  dio: ^5.4.0
+  retrofit: ^4.0.3
+  pretty_dio_logger: ^1.3.1
+
+  # UI & Design
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.18.1
+  cupertino_icons: ^1.0.6
+
+  # Auth & Security
+  shared_preferences: ^2.2.2
+  encrypt: ^5.0.3
+
+  # Utilities
+  uuid: ^4.2.1
+  json_annotation: ^4.8.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  build_runner: ^2.4.7
+  riverpod_generator: ^2.3.9
+  json_serializable: ^6.7.1
+  retrofit_generator: ^8.0.6
+  drift_dev: ^2.14.2
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/icons/
+
+  fonts:
+    - family: NotoSansArabic
+      fonts:
+        - asset: assets/fonts/NotoSansArabic-Regular.ttf
+        - asset: assets/fonts/NotoSansArabic-Bold.ttf
+          weight: 700
